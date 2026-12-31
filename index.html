@@ -3,7 +3,10 @@
 <title>نظام المبيعات</title>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <style>
+#cam{position:fixed;inset:0;background:#000c;z-index:20;display:none;flex-direction:column;align-items:center;justify-content:center}
+#reader{width:min(92vw,420px);background:#fff}
 *{box-sizing:border-box}
 body{margin:0;font:15px/1.6 'IBM Plex Sans Arabic',Tahoma,sans-serif;background:#f3f4f7;color:#182033}
 #app{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
@@ -45,7 +48,7 @@ body.auth input,body.auth button{width:100%;margin:5px 0}
 @media(max-width:760px){#app,.pos{grid-template-columns:1fr}nav{flex-direction:row;overflow:auto}.panel{position:static}}
 @media print{body *{visibility:hidden}#receipt,#receipt *{visibility:visible}#receipt{position:absolute;top:0;right:0;width:72mm}}
 </style></head><body>
-<div id="app"><aside><h1>نظام المبيعات</h1><nav id="nav"></nav></aside><main><h2 id="title"></h2><div id="v"></div><div id="receipt"></div></main></div><div id="msg" role="status"></div>
+<div id="app"><aside><h1>نظام المبيعات</h1><nav id="nav"></nav></aside><main><h2 id="title"></h2><div id="v"></div><div id="receipt"></div></main></div><div id="msg" role="status"></div><div id="cam"><div id="reader"></div><button onclick="closeCam()">إغلاق</button></div>
 <script>
 const db=supabase.createClient('https://ofcupwbixcejoivklfpm.supabase.co','sb_publishable_GeGSgBf_GMwFbL07ZweEOA_jeBU2TE6');
 let P=[],S=[],cart={},tab='الكاشير',edit=null,busy=false;
@@ -74,7 +77,7 @@ function drawPOS(){const f=val('find');
  $('grid').innerHTML=P.filter(p=>name(p).includes(f)).map(p=>`<button onclick="add('${p.id}',1)">${esc(p.name)}<small>${esc([p.size,p.color].filter(Boolean).join('، '))}</small><b>${money(p.price)}</b><small>المتوفر ${p.qty}</small></button>`).join('')||'<p>ماكو قطع. ضيف من المخزن.</p>';
  let t=0;const lines=Object.entries(cart).map(([id,q])=>{const p=P.find(x=>x.id===id);t+=q*p.price;return `<div class="line"><div>${esc(name(p))}<br><b>${money(q*p.price)}</b></div><div><button class="alt" onclick="add('${id}',1)">+</button>${q}<button class="alt" onclick="add('${id}',-1)">−</button></div></div>`}).join('');
  $('cart').innerHTML=(lines||'<p>الفاتورة فارغة</p>')+`<div class="total"><span>المجموع</span><span>${money(t)}</span></div>`}
-function scan(e){if(e.key!=='Enter')return;const p=P.find(x=>x.barcode===val('find'));if(p){$('find').value='';add(p.id,1)}}
+function scan(e){if(e.key!=='Enter')return;const p=P.find(x=>x.barcode===val('find'));if(p){$('find').value='';add(p.id,1)}else say('هذا الباركود مو مسجل بالمخزن')}
 async function checkout(type){
  const items=Object.entries(cart).map(([id,qty])=>({id,qty}));if(!items.length)return say('الفاتورة فارغة');
  const slip='<h3>وصل بيع</h3>'+items.map(i=>{const p=P.find(x=>x.id===i.id);return `<div>${esc(name(p))} × ${i.qty} = ${money(i.qty*p.price)}</div>`}).join('')+`<b>المجموع: ${money(items.reduce((a,i)=>a+i.qty*P.find(x=>x.id===i.id).price,0))}</b><div>${new Date().toLocaleString('ar-IQ')}</div>`;
@@ -102,14 +105,20 @@ async function receive(e){
  if(!data.length){$('bc').value=code;$('n').focus();return say('باركود جديد: اكتب معلومات القطعة مرة وحدة')}
  const p=P.find(x=>x.id===data[0].id);if(p){p.qty=data[0].qty;draw()}else await load();
  $('rc').focus();say('انضافت 1 إلى '+name(data[0])+'، صار العدد '+data[0].qty)}
+let cam=null;
+async function openCam(id,done){
+ if(cam)return;$('cam').style.display='flex';cam=new Html5Qrcode('reader');
+ try{await cam.start({facingMode:'environment'},{fps:10,qrbox:{width:260,height:160}},async code=>{if(!cam)return;await closeCam();$(id).value=code;done({key:'Enter'})})}
+ catch(e){await closeCam();say('ما گدرت أفتح الكاميرا، اسمح للمتصفح يستخدمها')}}
+async function closeCam(){const c=cam;cam=null;$('cam').style.display='none';if(!c)return;try{await c.stop();c.clear()}catch(e){}}
 const act=(id,a,amt)=>run(db.rpc('sale_action',{p_sale:id,p_action:a,p_amount:amt}),'تم');
 const btn=(s,a,t)=>`<button onclick="act('${s.id}','${a}')">${t}</button>`;
 const desc=s=>s.sale_items.map(i=>esc(name(i.products))+' × '+i.qty).join('، ');
 const STATUS={pending:'بالطريق',delivered:'واصل',returned:'راجع',settled:'استلمت الفلوس'};
 
 const views={
-'الكاشير':()=>`<div class="pos"><div><input id="find" placeholder="ابحث أو امسح الباركود" oninput="drawPOS()" onkeydown="scan(event)"><div id="grid"></div></div><div class="panel"><div id="cart"></div>${inp('cn','اسم الزبون')}${inp('cp','رقم الواتساب','tel')}<div class="pay"><button onclick="checkout('cash')">نقد</button><button class="alt" onclick="checkout('debt')">دين</button><button class="alt" onclick="checkout('delivery')">توصيل</button></div></div></div>`,
-'المخزن':()=>{const p=P.find(x=>x.id===edit)||{};return '<div class="r"><b>استلام بضاعة بالباركود</b><input id="rc" style="width:100%" placeholder="امسح الباركود هنا" onkeydown="receive(event)"></div><div class="form">'+inp('n','الاسم','text',p.name)+inp('s','القياس','text',p.size)+inp('c','اللون','text',p.color)+inp('bc','الباركود','text',p.barcode)+inp('q','العدد','number',p.qty)+inp('co','سعر الشراء','number',p.cost)+inp('pr','سعر البيع','number',p.price)+'<button onclick="saveProduct()">احفظ</button></div>'+'<div class="r"><b>إضافة من Excel دفعة وحدة</b><div>رتّب الأعمدة: الاسم، القياس، اللون، العدد، سعر الشراء، سعر البيع، الباركود (اختياري). حددها وانسخها والصقها هنا.</div><textarea id="bulk" rows="6" style="width:100%;font:inherit"></textarea><button onclick="bulk()">أضف الكل</button></div>'+P.map(x=>`<div class="r">${esc(name(x))}: باقي ${x.qty}، ${money(x.price)} <button onclick="edit='${x.id}';draw()">تعديل</button></div>`).join('')},
+'الكاشير':()=>`<div class="pos"><div><input id="find" placeholder="ابحث أو امسح الباركود" oninput="drawPOS()" onkeydown="scan(event)"><button onclick="openCam('find',scan)">📷 امسح بالكاميرا</button><div id="grid"></div></div><div class="panel"><div id="cart"></div>${inp('cn','اسم الزبون')}${inp('cp','رقم الواتساب','tel')}<div class="pay"><button onclick="checkout('cash')">نقد</button><button class="alt" onclick="checkout('debt')">دين</button><button class="alt" onclick="checkout('delivery')">توصيل</button></div></div></div>`,
+'المخزن':()=>{const p=P.find(x=>x.id===edit)||{};return '<div class="r"><b>استلام بضاعة بالباركود</b><input id="rc" style="width:100%" placeholder="امسح الباركود هنا" onkeydown="receive(event)"><button onclick="openCam(\'rc\',receive)">📷 امسح بالكاميرا</button></div><div class="form">'+inp('n','الاسم','text',p.name)+inp('s','القياس','text',p.size)+inp('c','اللون','text',p.color)+inp('bc','الباركود','text',p.barcode)+inp('q','العدد','number',p.qty)+inp('co','سعر الشراء','number',p.cost)+inp('pr','سعر البيع','number',p.price)+'<button onclick="saveProduct()">احفظ</button></div>'+'<div class="r"><b>إضافة من Excel دفعة وحدة</b><div>رتّب الأعمدة: الاسم، القياس، اللون، العدد، سعر الشراء، سعر البيع، الباركود (اختياري). حددها وانسخها والصقها هنا.</div><textarea id="bulk" rows="6" style="width:100%;font:inherit"></textarea><button onclick="bulk()">أضف الكل</button></div>'+P.map(x=>`<div class="r">${esc(name(x))}: باقي ${x.qty}، ${money(x.price)} <button onclick="edit='${x.id}';draw()">تعديل</button></div>`).join('')},
 'الديون':()=>S.filter(s=>s.type==='debt'&&live(s)&&total(s)>paid(s)).map(s=>{const d=total(s)-paid(s);return `<div class="r">${esc(s.customers.name)}: ${money(d)}<div>${desc(s)}</div><input id="a${s.id}" type="number" placeholder="مبلغ التسديد"><button onclick="act('${s.id}','pay',+val('a${s.id}'))">سدد</button><a class="b" target="_blank" href="${wa(s.customers.phone,`مرحباً ${s.customers.name}، المبلغ الباقي ${money(d)}. شكراً`)}">ذكّره</a></div>`}).join('')||'<p>ماكو ديون.</p>',
 'الفواتير':()=>S.map(s=>`<div class="r">${new Date(s.created_at).toLocaleString('ar-IQ')} · ${money(total(s))} · ${esc(s.customers?.name||'نقد')}<div>${desc(s)}</div>${s.voided?'ملغية':(STATUS[s.delivery_status]||'')} ${!live(s)?'':(s.delivery_status==='pending'?btn(s,'delivered','وصل')+btn(s,'returned','رجع'):s.delivery_status==='delivered'?btn(s,'settled','استلمت الفلوس'):'')+btn(s,'void','إلغاء وترجيع')}</div>`).join('')||'<p>ماكو فواتير.</p>',
 'التقرير':()=>{const t=S.filter(s=>live(s)&&new Date(s.created_at).toDateString()===new Date().toDateString());
